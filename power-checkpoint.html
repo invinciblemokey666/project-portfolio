@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>供电检查站</title>
+<style>
+:root { color-scheme:light; font-family:"Microsoft YaHei",system-ui,sans-serif; color:#172722; background:#e9eeea; --green:#215447; --muted:#4d635b; --edge:#cad7ce; }
+* { box-sizing:border-box }
+body { margin:0 }
+main { max-width:1160px; margin:auto; padding:28px 26px 30px }
+header { display:flex; align-items:end; justify-content:space-between; gap:22px; margin-bottom:22px }
+h1 { font-size:38px; letter-spacing:-.035em; margin:0 0 5px }
+h2 { font-size:18px; margin:0 0 12px }
+header p, .context { margin:0; color:var(--muted); line-height:1.55; font-size:14px }
+.layout { display:grid; grid-template-columns:minmax(0,1fr) 345px; gap:18px; align-items:start }
+.card { background:#fff; border:1px solid var(--edge); border-radius:12px; padding:18px }
+.side { display:grid; gap:14px }
+.canvas { width:100%; display:block; border-radius:8px; background:#172722 }
+.toolbar { display:flex; align-items:center; gap:8px; margin-top:13px; flex-wrap:wrap }
+button,select { font:inherit; color:#19382e; background:#f2f6f3; border:1px solid #b9c9c0; padding:7px 11px; border-radius:6px; min-height:37px }
+button { cursor:pointer }
+button:hover,button:focus-visible { border-color:#276b55; background:#e1eee5; outline:none }
+button.primary { color:#fff; background:#276354; border-color:#276354 }
+button.primary:hover,button.primary:focus-visible { background:#1a4d3f }
+button.move { min-width:40px }
+.status { margin:12px 0 0; min-height:2.7em; color:#234539; line-height:1.5; font-size:14px }
+fieldset { border:0; margin:0; padding:0; display:grid; gap:9px; }
+.option { display:grid; grid-template-columns:1fr 1fr; gap:9px; align-items:center; font-size:13px }
+select { width:100%; padding:6px }
+.configButtons { margin-top:10px; display:flex; gap:8px }
+#configStatus { margin:7px 0 0; min-height:1.35em; font-size:13px; line-height:1.4; color:#45685b }
+#configStatus.error { color:#a32e23 }
+ul { padding:0; margin:8px 0 0; list-style:none }
+li { display:flex; gap:10px; justify-content:space-between; align-items:center; border-top:1px solid #e1e9e4; padding:7px 0; font-size:13px }
+.result { min-width:3em; text-align:right; color:#286146; font-weight:700 }
+.result.fail { color:#9b3327 }
+.result.skip { color:#5e6b67 }
+.key { white-space:nowrap; color:#2f4f44 }
+@media(max-width:770px){ main{padding:16px} header{display:block} header p{margin:2px 0 0} .layout{grid-template-columns:1fr} }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div><h1>供电检查站</h1><p>原创关卡配置练习 · AI 辅助制作</p></div>
+    <p class="key">方向键或 WASD 移动</p>
+  </header>
+  <div class="layout">
+    <section class="card" aria-label="关卡试玩">
+      <h2>关卡试玩</h2>
+      <canvas id="board" class="canvas" width="700" height="500" aria-label="七列五行的关卡地图"></canvas>
+      <div class="toolbar">
+        <button type="button" class="move" data-move="left" aria-label="向左">←</button>
+        <button type="button" class="move" data-move="up" aria-label="向上">↑</button>
+        <button type="button" class="move" data-move="down" aria-label="向下">↓</button>
+        <button type="button" class="move" data-move="right" aria-label="向右">→</button>
+        <button type="button" id="reset">重开</button>
+      </div>
+      <p class="status" id="status" aria-live="polite"></p>
+    </section>
+    <aside class="side">
+      <section class="card">
+        <h2>关卡参数</h2>
+        <fieldset>
+          <label class="option"><span>闸门位置</span><select id="gate"></select></label>
+          <label class="option"><span>电池位置</span><select id="battery">
+            <option value="2,1">左侧上方</option><option value="2,3">左侧下方</option><option value="4,1">右侧上方</option>
+          </select></label>
+          <label class="option"><span>通行条件</span><select id="condition">
+            <option value="power">需要电池</option><option value="free">直接通行</option>
+          </select></label>
+        </fieldset>
+        <div class="configButtons"><button type="button" class="primary" id="apply">应用配置</button><button type="button" id="download">导出 JSON</button></div>
+        <p id="configStatus" aria-live="polite"></p>
+      </section>
+      <section class="card">
+        <h2>验收检查</h2>
+        <p class="context">按当前已应用的配置检查。</p>
+        <button type="button" id="check" style="margin-top:9px">运行检查</button>
+        <ul id="checks" aria-live="polite"></ul>
+      </section>
+    </aside>
+  </div>
+</main>
+<script>
+'use strict';
+
+const W = 7, H = 5, WALL = 3;
+const start = {x:0,y:2}, exit = {x:6,y:2};
+const initial = {gateY:2,battery:{x:2,y:1},requiresPower:true};
+const vectors = {left:[-1,0], right:[1,0], up:[0,-1], down:[0,1]};
+const same = (a,b) => a.x === b.x && a.y === b.y;
+const initialState = () => ({x:start.x,y:start.y,power:false,done:false,event:'start'});
+const gate = document.querySelector('#gate');
+const battery = document.querySelector('#battery');
+const condition = document.querySelector('#condition');
+const configStatus = document.querySelector('#configStatus');
+const status = document.querySelector('#status');
+const checks = document.querySelector('#checks');
+const ctx = document.querySelector('#board').getContext('2d');
+let config = initial;
+let state = initialState();
+for (let y=0;y<H;y++) gate.add(new Option('第 ' + (y+1) + ' 行', String(y), false, y===initial.gateY));
+
+function step(current, vector, rules) {
+  if (current.done) return current;
+  const next = {x:current.x+vector[0],y:current.y+vector[1]};
+  if (next.x < 0 || next.x >= W || next.y < 0 || next.y >= H || (next.x === WALL && next.y !== rules.gateY))
+    return {...current,event:'wall'};
+  if (next.x === WALL && rules.requiresPower && !current.power)
+    return {...current,event:'locked'};
+  const pickup = !current.power && same(next,rules.battery);
+  const done = same(next,exit);
+  return {...next,power:current.power || pickup,done,event:done?'finish':pickup?'pickup':'move'};
+}
+
+function reachable(rules) {
+  const queue = [initialState()];
+  const visited = new Set();
+  for (let i=0; i<queue.length; i++) {
+    const here = queue[i], key = [here.x,here.y,here.power].join(',');
+    if (visited.has(key)) continue;
+    visited.add(key);
+    if (here.done) return true;
+    for (const vector of Object.values(vectors)) queue.push(step(here,vector,rules));
+  }
+  return false;
+}
+
+function validate(rules) {
+  return reachable(rules) ? '' : '出口不可达。需要电池时，电池要放在起点一侧。';
+}
+
+function runChecks() {
+  const beforeGate = {x:WALL-1,y:config.gateY,power:false,done:false};
+  const beforeBattery = {x:config.battery.x,y:config.battery.y+1,power:false,done:false};
+  const initial = initialState();
+  const results = [
+    ['无电池时闸门按配置响应', config.requiresPower ?
+      step(beforeGate,vectors.right,config).event==='locked' : step(beforeGate,vectors.right,config).x===WALL],
+    ['拾取电池后允许通行', step(beforeBattery,vectors.up,config).power &&
+      step({...beforeGate,power:true},vectors.right,config).x===WALL],
+    ['起点可以到达出口', reachable(config)],
+    ['重开后回到起点并清空电池', same(initial,start) && !initial.power && !initial.done]
+  ];
+  checks.replaceChildren(...results.map(([name,pass])=>{
+    const item=document.createElement('li');
+    const label=document.createElement('span'); label.textContent=name;
+    const result=document.createElement('span'); result.className='result'+(pass?'':' fail'); result.textContent=pass?'通过':'失败';
+    item.append(label,result);
+    return item;
+  }));
+}
+
+function cell(x,y) { return {x:25+x*94,y:21+y*91}; }
+function rect(x,y,w,h,fill,r=7) {
+  ctx.fillStyle=fill; ctx.beginPath(); ctx.roundRect(x,y,w,h,r); ctx.fill();
+}
+function label(txt,x,y,size=16,fill='#d4e2d8') {
+  ctx.fillStyle=fill; ctx.font='bold '+size+'px Microsoft YaHei, sans-serif';
+  ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.fillText(txt,x,y);
+}
+function draw() {
+  rect(0,0,700,500,'#172722',0);
+  for (let y=0;y<H;y++) for (let x=0;x<W;x++) {
+    const p=cell(x,y), wall=x===WALL&&y!==config.gateY;
+    rect(p.x,p.y,86,83,wall?'#30463c':'#244438');
+    if (wall) {
+      ctx.strokeStyle='#496055'; ctx.lineWidth=2;
+      ctx.beginPath(); ctx.moveTo(p.x+20,p.y+60); ctx.lineTo(p.x+65,p.y+22); ctx.stroke();
+    }
+  }
+  const door=cell(WALL,config.gateY), ready=state.power||!config.requiresPower;
+  rect(door.x+8,door.y+8,70,67,ready?'#3b9668':'#a55b36');
+  label(ready?'可通行':'闸门',door.x+43,door.y+42,15,'#ffffff');
+  const origin=cell(start.x,start.y), finish=cell(exit.x,exit.y);
+  label('起点',origin.x+43,origin.y+72,12);
+  rect(finish.x+10,finish.y+10,66,48,'#4b7966');
+  label('出口',finish.x+43,finish.y+33,16,'#ffffff');
+  if (!state.power) {
+    const energy=cell(config.battery.x,config.battery.y);
+    rect(energy.x+23,energy.y+19,40,33,'#edbe65');
+    rect(energy.x+62,energy.y+28,5,14,'#edbe65',2);
+    label('电池',energy.x+43,energy.y+65,12);
+  }
+  const player=cell(state.x,state.y);
+  ctx.fillStyle='#e7f6e9'; ctx.beginPath(); ctx.arc(player.x+43,player.y+40,16,0,2*Math.PI); ctx.fill();
+  ctx.fillStyle='#215447'; ctx.beginPath(); ctx.arc(player.x+43,player.y+40,6,0,2*Math.PI); ctx.fill();
+  const messages={
+    start:config.requiresPower?'找到电池，再通过闸门去出口。':'闸门已开启，走到出口。',
+    wall:'这边过不去，换一条路。',
+    locked:'闸门缺电。先去取电池。',
+    pickup:'已取到电池，闸门已通电。',
+    finish:'已到达出口。点击「重开」可以再试一局。'
+  };
+  status.textContent=messages[state.event] || (state.power?'闸门已通电。':'正在前进。');
+}
+
+function move(key) { state=step(state,vectors[key],config); draw(); }
+const keys={ArrowLeft:'left',ArrowRight:'right',ArrowUp:'up',ArrowDown:'down',a:'left',d:'right',w:'up',s:'down'};
+document.addEventListener('keydown',event=>{
+  const moveKey=keys[event.key];
+  if (!moveKey || ['SELECT','INPUT'].includes(event.target.tagName)) return;
+  event.preventDefault();
+  move(moveKey);
+});
+for (const button of document.querySelectorAll('[data-move]'))
+  button.addEventListener('click',()=>move(button.dataset.move));
+
+document.querySelector('#reset').addEventListener('click',()=>{state=initialState(); draw();});
+document.querySelector('#apply').addEventListener('click',()=>{
+  const [x,y]=battery.value.split(',').map(Number);
+  const next={gateY:Number(gate.value),battery:{x,y},requiresPower:condition.value==='power'};
+  const error=validate(next);
+  configStatus.classList.toggle('error',Boolean(error));
+  configStatus.textContent=error || '已应用，关卡已重置。';
+  if (error) return;
+  config=next;
+  state=initialState();
+  checks.replaceChildren();
+  draw();
+});
+document.querySelector('#check').addEventListener('click',runChecks);
+document.querySelector('#download').addEventListener('click',()=>{
+  const url=URL.createObjectURL(new Blob([JSON.stringify({width:W,height:H,start,exit,...config},null,2)],{type:'application/json'}));
+  const link=document.createElement('a');
+  link.href=url; link.download='关卡配置.json'; link.click();
+  window.setTimeout(()=>URL.revokeObjectURL(url),1000);
+});
+draw();
+</script>
+</body>
+</html>
